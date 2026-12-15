@@ -131,12 +131,12 @@ vim.keymap.set('n', '<C-k>', '<C-w><C-k>', { desc = 'Move focus to the upper win
 
 -- Highlight when yanking (copying) text
 --  Try it with `yap` in normal mode
---  See `:help vim.hl.on_yank()`
+--  See `:help vim.hl.hl_op()`
 vim.api.nvim_create_autocmd('TextYankPost', {
   desc = 'Highlight when yanking (copying) text',
   group = vim.api.nvim_create_augroup('kickstart-highlight-yank', { clear = true }),
   callback = function()
-    vim.hl.on_yank()
+    vim.hl.hl_op()
   end,
 })
 
@@ -938,32 +938,55 @@ require('lazy').setup({
   },
   { -- Highlight, edit, and navigate code
     'nvim-treesitter/nvim-treesitter',
+    branch = 'main',
+    lazy = false,
     build = ':TSUpdate',
-    branch = 'master',
-    main = 'nvim-treesitter.configs', -- Sets main module to use for opts
-    -- [[ Configure Treesitter ]] See `:help nvim-treesitter`
-    opts = {
-      ensure_installed = { 'bash', 'c', 'diff', 'html', 'lua', 'luadoc', 'markdown', 'markdown_inline', 'query', 'vim', 'vimdoc' },
-      -- Autoinstall languages that are not installed
-      auto_install = true,
-      highlight = {
-        enable = true,
-        -- Some languages depend on vim's regex highlighting system (such as Ruby) for indent rules.
-        --  If you are experiencing weird indenting issues, add the language to
-        --  the list of additional_vim_regex_highlighting and disabled languages for indent.
-        additional_vim_regex_highlighting = { 'ruby' },
-      },
-      indent = { enable = true, disable = { 'ruby' } },
-      incremental_selection = {
-        enable = true,
-        keymaps = {
-          init_selection = '<C-space>',
-          node_incremental = '<C-space>',
-          scope_incremental = 'grc',
-          node_decremental = 'grm',
-        },
-      },
-    },
+    config = function()
+      local treesitter = require 'nvim-treesitter'
+      treesitter.setup { install_dir = vim.fn.stdpath 'data' .. '/site' }
+      treesitter.install { 'bash', 'c', 'diff', 'html', 'lua', 'luadoc', 'markdown', 'markdown_inline', 'query', 'vim', 'vimdoc' }
+
+      local available = {}
+      for _, lang in ipairs(treesitter.get_available()) do
+        available[lang] = true
+      end
+
+      local function start(buf)
+        if not vim.api.nvim_buf_is_valid(buf) then
+          return
+        end
+        if pcall(vim.treesitter.start, buf) and vim.bo[buf].filetype ~= 'ruby' then
+          vim.bo[buf].indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+        end
+      end
+
+      vim.api.nvim_create_autocmd('FileType', {
+        group = vim.api.nvim_create_augroup('kickstart-treesitter', { clear = true }),
+        callback = function(event)
+          local lang = vim.treesitter.language.get_lang(event.match)
+          if not lang or not available[lang] then
+            return
+          end
+          -- Install missing parsers asynchronously, then enable this buffer.
+          treesitter.install({ lang }):await(function(err, success)
+            if err or not success then
+              return
+            end
+            vim.schedule(function()
+              if vim.api.nvim_buf_is_valid(event.buf) and vim.bo[event.buf].filetype == event.match then
+                start(event.buf)
+              end
+            end)
+          end)
+        end,
+      })
+
+      -- The legacy incremental-selection module is gone; use existing Flash.
+      -- In the picker, ; expands the selection and , shrinks it.
+      vim.keymap.set({ 'n', 'x' }, '<C-space>', function()
+        require('flash').treesitter()
+      end, { desc = 'Treesitter selection' })
+    end,
   },
 
   -- The following comments only work if you have downloaded the kickstart repo, not just copy pasted the
